@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CheckSquare } from '@/components/ui/check-square';
@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { SavedModel } from '@/db/types';
+import { rangeBetween } from '@/lib/utils';
 
 /**
  * Pick which models to keep in a connection's catalog from a (possibly large)
@@ -48,6 +49,20 @@ export function ModelPicker({
   const count = all.filter((id) => checked[id]).length;
   const allFilteredChecked =
     filtered.length > 0 && filtered.every((id) => checked[id]);
+
+  // Click toggles one model; shift-click gives the whole run from the last
+  // clicked model the clicked one's new state.
+  const anchorRef = useRef<string | null>(null);
+  const toggle = (id: string, shift: boolean) => {
+    const range = shift ? rangeBetween(filtered, anchorRef.current, id) : null;
+    setChecked((c) => {
+      const on = !c[id];
+      const next = { ...c };
+      for (const x of range ?? [id]) next[x] = on;
+      return next;
+    });
+    anchorRef.current = id;
+  };
 
   const toggleAll = () =>
     setChecked((c) => {
@@ -99,8 +114,8 @@ export function ModelPicker({
               <button
                 key={id}
                 type="button"
-                onClick={() => setChecked((c) => ({ ...c, [id]: !c[id] }))}
-                className="flex items-center gap-2 px-2 py-1.5 text-left text-sm hover:bg-accent/60"
+                onClick={(e) => toggle(id, e.shiftKey)}
+                className="flex select-none items-center gap-2 px-2 py-1.5 text-left text-sm hover:bg-accent/60"
               >
                 <CheckSquare checked={!!checked[id]} />
                 <span className="min-w-0 truncate">{id}</span>

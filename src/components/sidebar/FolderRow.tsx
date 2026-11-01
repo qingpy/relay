@@ -19,12 +19,14 @@ export function FolderRow({
   folder,
   count,
   topChatId,
-  chatIds = [],
+  chatIds,
+  onSelect,
 }: {
   folder: Folder;
   count: number;
   topChatId?: string;
-  chatIds?: string[];
+  chatIds: string[];
+  onSelect: (ids: string[], shift: boolean) => void;
 }) {
   const collapsed = useUiStore((s) => !!s.collapsedFolders[folder.id]);
   const toggleFolder = useUiStore((s) => s.toggleFolder);
@@ -32,15 +34,11 @@ export function FolderRow({
   const setActive = useUiStore((s) => s.setActiveSession);
   const isActivePreset = useUiStore((s) => s.activePresetId === folder.id);
   const selecting = useUiStore((s) => s.chatSelectMode);
-  const selectedChats = useUiStore((s) => s.selectedChats);
-  const setChatSelected = useUiStore((s) => s.setChatSelected);
   const [editing, setEditing] = useState(false);
   const swallowClick = useRef(false);
   const armSwallow = () => {
     swallowClick.current = true;
   };
-
-  const allSelected = chatIds.length > 0 && chatIds.every((id) => selectedChats[id]);
 
   const {
     attributes,
@@ -56,17 +54,17 @@ export function FolderRow({
   // Highlight as a drop target only when a session (not another folder) hovers.
   const sessionOver = isOver && String(active?.id ?? '').startsWith('S:');
 
-  // While selecting: click a preset to (de)select all of its chats. Otherwise:
-  // make it active, expand it, and jump to its top chat — or a blank chat bound
-  // to the preset when it has none.
-  const onActivate = () => {
+  // While selecting (or on a modifier-click): (de)select all of its chats, or
+  // shift-extend the range to them. Otherwise: make it active, expand it, and
+  // jump to its top chat — or a blank chat bound to the preset when it has none.
+  const onActivate = (e: React.MouseEvent | React.KeyboardEvent) => {
     if (swallowClick.current) {
       swallowClick.current = false;
       return;
     }
     if (editing) return;
-    if (selecting) {
-      for (const id of chatIds) setChatSelected(id, !allSelected);
+    if (selecting || e.shiftKey || e.ctrlKey || e.metaKey) {
+      onSelect(chatIds, e.shiftKey);
       return;
     }
     setActivePreset(folder.id);
@@ -101,9 +99,9 @@ export function FolderRow({
       tabIndex={0}
       onClick={onActivate}
       // Only Enter on the row itself (see SessionRow).
-      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onActivate()}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onActivate(e)}
       className={cn(
-        'group flex cursor-pointer items-center gap-2 px-8 pb-3 pt-1 outline-none transition-colors',
+        'group flex cursor-pointer select-none items-center gap-2 px-8 pb-3 pt-1 outline-none transition-colors',
         isDragging && 'opacity-50',
         sessionOver && 'bg-primary/10',
       )}

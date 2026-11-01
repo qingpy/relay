@@ -45,7 +45,7 @@ interface UiState {
   chatSelectMode: boolean;
   selectedChats: Record<string, true>;
   toggleChatSelectMode: () => void;
-  setChatSelected: (id: string, on: boolean) => void;
+  /** Replace the chat selection, entering select mode if needed. */
   setChatSelection: (ids: string[]) => void;
   clearChatSelection: () => void;
 
@@ -120,15 +120,11 @@ export const useUiStore = create<UiState>((set) => ({
   selectedChats: {},
   toggleChatSelectMode: () =>
     set((s) => ({ chatSelectMode: !s.chatSelectMode, selectedChats: {} })),
-  setChatSelected: (id, on) =>
-    set((s) => {
-      const selectedChats = { ...s.selectedChats };
-      if (on) selectedChats[id] = true;
-      else delete selectedChats[id];
-      return { selectedChats };
-    }),
   setChatSelection: (ids) =>
-    set({ selectedChats: Object.fromEntries(ids.map((id) => [id, true])) }),
+    set({
+      chatSelectMode: true,
+      selectedChats: Object.fromEntries(ids.map((id) => [id, true])),
+    }),
   clearChatSelection: () => set({ selectedChats: {} }),
 
   sidebarOpen: !isNarrow(),

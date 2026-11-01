@@ -31,6 +31,14 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
     ],
   },
   {
+    title: 'Selection',
+    items: [
+      ['Shift Click', 'Select a range'],
+      [`${MOD} Click`, 'Start selecting chats'],
+      ['Esc', 'Leave selection'],
+    ],
+  },
+  {
     title: 'App',
     items: [
       [`${MOD} B`, 'Toggle sidebar'],

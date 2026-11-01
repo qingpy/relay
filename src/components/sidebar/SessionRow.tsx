@@ -27,7 +27,13 @@ import { cn } from '@/lib/utils';
 import { useUiStore } from '@/store/ui';
 import { InlineEdit } from './InlineEdit';
 
-export function SessionRow({ session }: { session: Session; nested?: boolean }) {
+export function SessionRow({
+  session,
+  onSelect,
+}: {
+  session: Session;
+  onSelect: (shift: boolean) => void;
+}) {
   const activeId = useUiStore((s) => s.activeSessionId);
   const setActive = useUiStore((s) => s.setActiveSession);
   const setActivePreset = useUiStore((s) => s.setActivePreset);
@@ -41,7 +47,6 @@ export function SessionRow({ session }: { session: Session; nested?: boolean }) 
 
   const selecting = useUiStore((s) => s.chatSelectMode);
   const checked = useUiStore((s) => !!s.selectedChats[session.id]);
-  const setChatSelected = useUiStore((s) => s.setChatSelected);
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: `S:${session.id}` });
@@ -59,14 +64,14 @@ export function SessionRow({ session }: { session: Session; nested?: boolean }) 
     setActive(copy.id);
   };
 
-  const onRowClick = () => {
+  const onRowClick = (e: React.MouseEvent | React.KeyboardEvent) => {
     if (swallowClick.current) {
       swallowClick.current = false;
       return;
     }
     if (editing) return;
-    if (selecting) {
-      setChatSelected(session.id, !checked);
+    if (selecting || e.shiftKey || e.ctrlKey || e.metaKey) {
+      onSelect(e.shiftKey);
     } else {
       setActivePreset(session.folderId);
       setActive(session.id);
@@ -87,9 +92,9 @@ export function SessionRow({ session }: { session: Session; nested?: boolean }) 
       onDoubleClick={() => !selecting && setEditing(true)}
       // Only Enter on the row itself: menu items and the trigger re-dispatch
       // Enter as a click and let the keydown bubble here through the portal.
-      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onRowClick()}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onRowClick(e)}
       className={cn(
-        'group flex cursor-pointer items-start justify-between gap-2 py-2 pl-12 pr-6 outline-none transition-colors',
+        'group flex cursor-pointer select-none items-start justify-between gap-2 py-2 pl-12 pr-6 outline-none transition-colors',
         isDragging && 'opacity-50',
       )}
     >

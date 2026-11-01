@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   closestCenter,
@@ -22,6 +22,7 @@ import {
   persistSessionOrder,
 } from '@/db/repo';
 import type { Session } from '@/db/types';
+import { rangeBetween } from '@/lib/utils';
 import { useUiStore } from '@/store/ui';
 import { FolderRow } from './FolderRow';
 import { SessionRow } from './SessionRow';
@@ -40,6 +41,43 @@ export function SessionTree() {
   );
 
   const inFolder = (fid: string) => sessions.filter((s) => s.folderId === fid);
+
+  // Chats in sidebar order — the run a shift-click range walks.
+  const order = folders.flatMap((f) => inFolder(f.id).map((s) => s.id));
+  // Anchor for shift-range: the last chat (or preset's top chat) clicked.
+  const anchorRef = useRef<string | null>(null);
+  const selecting = useUiStore((s) => s.chatSelectMode);
+  useEffect(() => {
+    if (!selecting) anchorRef.current = null;
+  }, [selecting]);
+
+  // Click toggles `ids`; shift-click adds the run from the anchor to them,
+  // skipping chats hidden in collapsed presets. A modifier-click while browsing
+  // enters select mode seeded with the open chat (Explorer-style).
+  const selectChats = (ids: string[], shift: boolean) => {
+    const s = useUiStore.getState();
+    let anchor = anchorRef.current;
+    let next: Record<string, true> = { ...s.selectedChats };
+    if (!s.chatSelectMode) {
+      anchor = s.activeSessionId;
+      next = anchor && order.includes(anchor) ? { [anchor]: true } : {};
+    }
+    const range = shift ? rangeBetween(order, anchor, ids) : null;
+    if (range) {
+      const hidden = new Set(
+        sessions.filter((x) => collapsed[x.folderId ?? '']).map((x) => x.id),
+      );
+      for (const id of range) if (!hidden.has(id) || ids.includes(id)) next[id] = true;
+    } else {
+      const allOn = ids.length > 0 && ids.every((id) => next[id]);
+      for (const id of ids) {
+        if (allOn) delete next[id];
+        else next[id] = true;
+      }
+    }
+    s.setChatSelection(Object.keys(next));
+    anchorRef.current = ids[0] ?? anchor;
+  };
 
   const onDragStart = (e: DragStartEvent) => {
     const id = String(e.active.id);
@@ -140,6 +178,7 @@ export function SessionTree() {
                 count={inFolder(f.id).length}
                 topChatId={inFolder(f.id)[0]?.id}
                 chatIds={inFolder(f.id).map((s) => s.id)}
+                onSelect={selectChats}
               />
               {!collapsed[f.id] && (
                 <SortableContext
@@ -148,7 +187,11 @@ export function SessionTree() {
                 >
                   <div className="flex flex-col">
                     {inFolder(f.id).map((s) => (
-                      <SessionRow key={s.id} session={s} nested />
+                      <SessionRow
+                        key={s.id}
+                        session={s}
+                        onSelect={(shift) => selectChats([s.id], shift)}
+                      />
                     ))}
                   </div>
                 </SortableContext>
