@@ -98,7 +98,11 @@ Key ideas:
 - Markdown (`src/lib/markdown.ts`): math is a micromark construct (same
   model as Cherry Studio / Streamdown `remark-math`). Inline `$` is
   single-line and follows Pandoc's closer rule (not followed by a digit).
-  `$$` is flow. `\(` is CommonMark escaped `(`. `|` inside code is inert
+  `$$` is flow, and the flow tokenizer also reads TeX-style display math:
+  content may start on the opening line (`$$a`) and the closer may end a
+  content line (`b$$`), so a `$$x$$` that fills its line is display;
+  `$$x$$` inside a line stays inline, and an inline `$$` span may cross
+  lines. `\(` is CommonMark escaped `(`. `|` inside code is inert
   for GFM tables. `<br>` in tables becomes a break, then KaTeX.
 - Auto-title after a send only when the title is still "New chat" or the
   first-message placeholder, so a wiped chat keeps its name.

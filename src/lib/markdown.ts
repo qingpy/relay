@@ -4,14 +4,16 @@
  *
  * Inline `$` is single-line and rejects a closer followed by a digit (Pandoc),
  * so `$5 and $3` stays currency. `$$` is flow, so `aligned` keeps `|` / `&` /
- * `\\`. `\(` is CommonMark's escaped `(`, not math.
+ * `\\`; the flow also reads TeX-style `$$a`…`b$$`. `\(` is CommonMark's
+ * escaped `(`, not math.
  *
  * `|` inside code is made inert before GFM tables tokenize (GFM splits cells
  * on raw `|`; GitHub documents `\|` / `&vert;` for the same reason).
  */
 
-import { math as micromarkMath } from 'micromark-extension-math';
 import { mathFromMarkdown, mathToMarkdown } from 'mdast-util-math';
+import { blankLine } from 'micromark-core-commonmark';
+import { factorySpace } from 'micromark-factory-space';
 import { markdownLineEnding } from 'micromark-util-character';
 
 interface Node {
@@ -149,8 +151,8 @@ function mapNonCode(md: string, fn: (s: string) => string): string {
 
 /**
  * micromark math (text) with Pandoc currency rules: inline `$` cannot span
- * lines, and a closer `$` followed by a digit is not a closer (`$5 and $3`).
- * `\$` is micromark's characterEscape. Flow `$$` is stock mathFlow.
+ * lines (`$$` can), and a closer `$` followed by a digit is not a closer
+ * (`$5 and $3`). `\$` is micromark's characterEscape.
  */
 function mathTextPandoc() {
   return {
@@ -187,7 +189,14 @@ function mathTextPandoc() {
     }
 
     function between(code: number): unknown {
-      if (code === null || markdownLineEnding(code)) return nok(code);
+      if (code === null) return nok(code);
+      if (markdownLineEnding(code)) {
+        if (sizeOpen < 2) return nok(code);
+        effects.enter('lineEnding');
+        effects.consume(code);
+        effects.exit('lineEnding');
+        return between;
+      }
       if (code === 36) {
         token = effects.enter('mathTextSequence');
         size = 0;
@@ -289,18 +298,237 @@ function previous(this: { events: [string, { type: string }][] }, code: number) 
   );
 }
 
-function mathChat() {
-  const stock = micromarkMath({ singleDollarTextMath: true });
-  return { flow: stock.flow, text: { 36: mathTextPandoc() } };
+const nonLazyContinuation = {
+  tokenize: tokenizeNonLazyContinuation,
+  partial: true,
+};
+
+function tokenizeNonLazyContinuation(this: any, effects: any, ok: any, nok: any) {
+  const self = this;
+  return start;
+
+  function start(code: number | null): any {
+    if (code === null) return ok(code);
+    effects.enter('lineEnding');
+    effects.consume(code);
+    effects.exit('lineEnding');
+    return lineStart;
+  }
+
+  function lineStart(code: number | null): any {
+    return self.parser.lazy[self.now().line] ? nok(code) : ok(code);
+  }
 }
 
-/** LLM `$$\begin{...}...\end{...}$$` → fence-style `$$` so micromark math-flow sees it. */
-function normalizeDisplayMath(md: string): string {
-  return mapNonCode(md, (s) =>
-    s
-      .replace(/\$\$(?=\\begin)/g, () => '$$\n')
-      .replace(/(\\end\{[^}]+\})\$\$/g, (_m, end: string) => `${end}\n$$`),
-  );
+/**
+ * micromark math (flow) that also reads display math as TeX / Pandoc / LLMs
+ * write it: content may start on the opening line (`$$a`) and the closer may
+ * end a content line (`b$$`), so `$$x$$` alone on a line is display. In a
+ * `$$a` block, a `$$` that does not end its line hands the text back to
+ * paragraphs (`$$x$$ y` is inline). An unclosed `$$a` block ends at a blank
+ * line; an unclosed `$$` fence runs to the end of its container, as stock.
+ */
+function mathFlowTex() {
+  return { tokenize: tokenizeMathFlow, concrete: true, name: 'mathFlow' };
+
+  function tokenizeMathFlow(this: any, effects: any, ok: any, nok: any) {
+    const self = this;
+    const tail = self.events[self.events.length - 1];
+    const initialSize =
+      tail && tail[1].type === 'linePrefix'
+        ? tail[2].sliceSerialize(tail[1], true).length
+        : 0;
+    const closingFence = { tokenize: tokenizeClosingFence, partial: true };
+    const closer = { tokenize: tokenizeCloser, partial: true };
+    let sizeOpen = 0;
+    let run = 0;
+    // Content began on the opening line.
+    let tex = false;
+    let firstLine = true;
+    return start;
+
+    function start(code: number | null): any {
+      effects.enter('mathFlow');
+      effects.enter('mathFlowFence');
+      effects.enter('mathFlowFenceSequence');
+      return sequenceOpen(code);
+    }
+
+    function sequenceOpen(code: number | null): any {
+      if (code === 36) {
+        effects.consume(code);
+        sizeOpen++;
+        return sequenceOpen;
+      }
+      if (sizeOpen < 2) return nok(code);
+      effects.exit('mathFlowFenceSequence');
+      return factorySpace(effects, afterOpen, 'whitespace')(code);
+    }
+
+    function afterOpen(code: number | null): any {
+      effects.exit('mathFlowFence');
+      if (code === null || markdownLineEnding(code)) {
+        firstLine = false;
+        return self.interrupt ? ok(code) : lineEnd(code);
+      }
+      // `$$ $$`: empty, not math.
+      if (code === 36) return nok(code);
+      tex = true;
+      effects.enter('mathFlowValue');
+      return chunk(code);
+    }
+
+    function lineEnd(code: number | null): any {
+      if (code === null) return after(code);
+      return effects.attempt(nonLazyContinuation, lineStart, after)(code);
+    }
+
+    function lineStart(code: number | null): any {
+      return effects.attempt(closingFence, after, contentStart)(code);
+    }
+
+    function contentStart(code: number | null): any {
+      return (
+        initialSize
+          ? factorySpace(effects, beforeChunk, 'linePrefix', initialSize + 1)
+          : beforeChunk
+      )(code);
+    }
+
+    function beforeChunk(code: number | null): any {
+      if (code === null) return after(code);
+      if (tex) return effects.check(blankLine, after, chunkStart)(code);
+      if (markdownLineEnding(code)) return lineEnd(code);
+      return chunkStart(code);
+    }
+
+    function chunkStart(code: number | null): any {
+      effects.enter('mathFlowValue');
+      return chunk(code);
+    }
+
+    function chunk(code: number | null): any {
+      if (code === null || markdownLineEnding(code)) {
+        effects.exit('mathFlowValue');
+        if (firstLine && self.interrupt) return ok(code);
+        firstLine = false;
+        return lineEnd(code);
+      }
+      if (code === 36) return effects.check(closer, close, dollars)(code);
+      effects.consume(code);
+      return code === 92 ? escaped : chunk;
+    }
+
+    /** `\$`, `\\`: the next character is content, not a closer. */
+    function escaped(code: number | null): any {
+      if (code === null || markdownLineEnding(code)) return chunk(code);
+      effects.consume(code);
+      return chunk;
+    }
+
+    function dollars(code: number | null): any {
+      if (code === 36) {
+        effects.consume(code);
+        run++;
+        return dollars;
+      }
+      const size = run;
+      run = 0;
+      if (tex && size >= 2) return nok(code);
+      return chunk(code);
+    }
+
+    function close(code: number | null): any {
+      effects.exit('mathFlowValue');
+      effects.enter('mathFlowFence');
+      effects.enter('mathFlowFenceSequence');
+      return closeSequence(code);
+    }
+
+    function closeSequence(code: number | null): any {
+      if (code === 36) {
+        effects.consume(code);
+        return closeSequence;
+      }
+      effects.exit('mathFlowFenceSequence');
+      return factorySpace(effects, closeAfter, 'whitespace')(code);
+    }
+
+    function closeAfter(code: number | null): any {
+      effects.exit('mathFlowFence');
+      return after(code);
+    }
+
+    function after(code: number | null): any {
+      effects.exit('mathFlow');
+      return ok(code);
+    }
+
+    /** `$$` (at least the opening size), then only whitespace to the line end. */
+    function tokenizeCloser(effects: any, ok: any, nok: any) {
+      let size = 0;
+      return start;
+
+      function start(code: number | null): any {
+        effects.enter('mathFlowFenceSequence');
+        return sequence(code);
+      }
+
+      function sequence(code: number | null): any {
+        if (code === 36) {
+          effects.consume(code);
+          size++;
+          return sequence;
+        }
+        if (size < sizeOpen) return nok(code);
+        effects.exit('mathFlowFenceSequence');
+        return factorySpace(effects, end, 'whitespace')(code);
+      }
+
+      function end(code: number | null): any {
+        return code === null || markdownLineEnding(code) ? ok(code) : nok(code);
+      }
+    }
+
+    function tokenizeClosingFence(this: any, effects: any, ok: any, nok: any) {
+      let size = 0;
+      return factorySpace(
+        effects,
+        beforeSequenceClose,
+        'linePrefix',
+        this.parser.constructs.disable.null.includes('codeIndented') ? undefined : 4,
+      );
+
+      function beforeSequenceClose(code: number | null): any {
+        effects.enter('mathFlowFence');
+        effects.enter('mathFlowFenceSequence');
+        return sequenceClose(code);
+      }
+
+      function sequenceClose(code: number | null): any {
+        if (code === 36) {
+          size++;
+          effects.consume(code);
+          return sequenceClose;
+        }
+        if (size < sizeOpen) return nok(code);
+        effects.exit('mathFlowFenceSequence');
+        return factorySpace(effects, afterSequenceClose, 'whitespace')(code);
+      }
+
+      function afterSequenceClose(code: number | null): any {
+        if (code === null || markdownLineEnding(code)) {
+          effects.exit('mathFlowFence');
+          return ok(code);
+        }
+        return nok(code);
+      }
+    }
+  }
+}
+
+function mathChat() {
+  return { flow: { 36: mathFlowTex() }, text: { 36: mathTextPandoc() } };
 }
 
 /** Math as a micromark construct; register before GFM. */
@@ -401,5 +629,5 @@ export function wrapPunctStrong(md: string): string {
     s.replace(STRONG, (full, inner: string) =>
       inner.trim() && punctEdge(inner) ? `**${ZW}${inner}${ZW}**` : full,
     );
-  return mapNonCode(normalizeDisplayMath(md), apply);
+  return mapNonCode(md, apply);
 }
