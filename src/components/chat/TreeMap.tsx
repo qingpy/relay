@@ -21,8 +21,9 @@ import type { Message } from '@/db/types';
 import { partsText } from '@/lib/conversation';
 import {
   activePath,
-  canDeleteDivider,
+  asidesUnder,
   segmentTree,
+  stitchedMain,
   visibleLeafOf,
   type Segment,
 } from '@/lib/tree';
@@ -41,6 +42,42 @@ function snippet(m: Message): string {
 
 function roleTag(m: Message): string {
   return m.role === 'user' ? 'You' : m.role === 'assistant' ? 'AI' : '';
+}
+
+function rootOf(messages: Message[], id: string): Message | undefined {
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const seen = new Set<string>();
+  let m = byId.get(id);
+  while (m?.parentId && byId.has(m.parentId) && !seen.has(m.id)) {
+    seen.add(m.id);
+    m = byId.get(m.parentId);
+  }
+  return m;
+}
+
+/** Live turns hang under this Clear. */
+function trunkLive(messages: Message[], dividerId: string): boolean {
+  return messages.some(
+    (m) =>
+      !m.deletedAt &&
+      !m.aside &&
+      m.role !== 'divider' &&
+      rootOf(messages, m.id)?.id === dividerId,
+  );
+}
+
+/** Live turns sit in the stitched history above this Clear. */
+function hasHistory(messages: Message[], d: Message): boolean {
+  return stitchedMain(messages, d.id).some(
+    (m) => m.id !== d.id && !m.deletedAt && m.role !== 'divider',
+  );
+}
+
+/** Remove the asides hanging from `id`, replies before their question. */
+async function spliceAsides(messages: Message[], id: string) {
+  for (const a of asidesUnder(messages, id).reverse()) {
+    await spliceMessage(a.id, { force: true });
+  }
 }
 
 function walkSegments(tree: Segment[], fn: (s: Segment) => void) {
@@ -73,7 +110,9 @@ function allMessageIds(tree: Segment[]): string[] {
  * first-level trees. Pinned turns
  * stay visible in a collapsed stretch without changing fold/select of the head.
  * Select mode: click toggles a message (a collapsed head toggles the whole
- * stretch); shift-click extends the range. Delete splices those turns.
+ * stretch); shift-click extends the range. Delete splices those turns with
+ * the asides hanging from them, plus any Clear left with nothing after it or
+ * nothing before it.
  */
 export function TreeMap({ sessionId }: { sessionId: string }) {
   const [open, setOpen] = useState(false);
@@ -167,10 +206,32 @@ export function TreeMap({ sessionId }: { sessionId: string }) {
     deleting.current = true;
     try {
       if (!(await confirmMessageDelete(ids.length))) return;
+      const trunks = new Set<string>();
       for (const id of ids) {
-        const m = all.find((x) => x.id === id);
-        if (m?.role === 'divider' && !canDeleteDivider(all, m)) continue;
+        const r = rootOf(all, id);
+        if (r?.role === 'divider' && !r.deletedAt) trunks.add(r.id);
+      }
+      const cuts = new Set(
+        all
+          .filter((d) => d.role === 'divider' && !d.deletedAt && hasHistory(all, d))
+          .map((d) => d.id),
+      );
+      for (const id of ids) {
+        await spliceAsides(all, id);
         await spliceMessage(id);
+      }
+      // A Clear goes when the selection empties either side of it: the trunk
+      // after it, or the history it cut.
+      for (const id of new Set([...trunks, ...cuts])) {
+        const now = await getMessages(sessionId);
+        const d = now.find((m) => m.id === id);
+        if (!d || d.deletedAt) continue;
+        if (trunks.has(id) && !trunkLive(now, id)) {
+          await spliceAsides(now, id);
+          await spliceMessage(id);
+        } else if (cuts.has(id) && !hasHistory(now, d)) {
+          await spliceMessage(id, { force: true });
+        }
       }
       setSel({});
     } finally {
