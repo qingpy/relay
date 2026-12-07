@@ -106,6 +106,7 @@ export function SettingsDialog() {
                   <AutoTitleSettings />
                   <AsideSettings />
                   <CodeBlockSettings />
+                  <ThinkingSettings />
                   <ExportSettings />
                   <TrashSettings />
                 </>
@@ -211,6 +212,22 @@ function CodeBlockSettings() {
         <Switch
           checked={config?.wrapCodeBlocks ?? true}
           onCheckedChange={(v) => void updateAppConfig({ wrapCodeBlocks: v })}
+        />
+      </label>
+    </section>
+  );
+}
+
+function ThinkingSettings() {
+  const config = useLiveQuery(() => getAppConfig(), []);
+  return (
+    <section className="flex flex-col gap-3">
+      <SectionLabel>Thinking</SectionLabel>
+      <label className="flex items-center justify-between gap-3 text-sm">
+        <span>Expand while the model thinks</span>
+        <Switch
+          checked={config?.expandThinking ?? true}
+          onCheckedChange={(v) => void updateAppConfig({ expandThinking: v })}
         />
       </label>
     </section>

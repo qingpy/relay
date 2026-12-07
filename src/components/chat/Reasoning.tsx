@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight } from 'lucide-react';
+import { getAppConfig } from '@/db/db';
 import { cn } from '@/lib/utils';
 
 export function Reasoning({
@@ -15,13 +17,17 @@ export function Reasoning({
   const [open, setOpen] = useState(false);
   const [touched, setTouched] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const expand = useLiveQuery(
+    () => getAppConfig().then((c) => c.expandThinking ?? true),
+    [],
+  );
 
-  // Auto-expand while the model thinks so the thoughts are visible as they
-  // land, then auto-collapse to the summary the moment the answer starts —
-  // not at the end of the whole turn. A manual toggle opts out of both.
+  // Auto-expand while the model thinks (Settings → Chats → Thinking) so the
+  // thoughts are visible as they land, then auto-collapse to the summary the
+  // moment the answer starts. A manual toggle opts out of both.
   useEffect(() => {
-    if (!touched) setOpen(!!thinking);
-  }, [thinking, touched]);
+    if (!touched) setOpen(!!thinking && expand === true);
+  }, [thinking, touched, expand]);
 
   // Follow the newest line while thoughts stream into the height-capped panel.
   useEffect(() => {

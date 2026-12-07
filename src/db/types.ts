@@ -291,6 +291,8 @@ export interface AppConfig {
   exportIncludeThinking?: boolean;
   /** Wrap long lines in chat code blocks rather than scrolling them (default on). */
   wrapCodeBlocks?: boolean;
+  /** Open the thinking box while the model thinks (default on). */
+  expandThinking?: boolean;
   /** Auto-titling: which connection/model and the instruction prompt. */
   titleConnectionId?: string;
   titleModel?: string;

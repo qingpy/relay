@@ -457,7 +457,7 @@ export const useChatStore = create<ChatState>((set, get, api) => {
         const req = provider.buildRequest({
           model: resolved.model,
           messages: chatMessages,
-          settings: { ...resolved.settings, systemPrompt },
+          settings: { ...resolved.settings, systemPrompt, webSearch: false },
           connectionId: resolved.connection.id,
           url: resolved.connection.url,
           project: resolved.connection.project,

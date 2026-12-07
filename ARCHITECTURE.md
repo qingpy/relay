@@ -43,6 +43,7 @@ files       { id, sessionId, messageId, name, mimeType, size, blob, hash?,
               createdAt }
 prompts     { id, title, content, order }
 appConfig   { id:'singleton', theme, uiStyle?, exportIncludeThinking?,
+              wrapCodeBlocks?, expandThinking?,               // chat display (default on)
               titleConnectionId?/titleModel?/titlePrompt?,    // auto-title
               reasoningEfforts?: string[],                    // global effort choices
               trashRetentionDays?,                            // auto-purge trash (default 10; 0 = off)
@@ -89,7 +90,7 @@ Key ideas:
   opens while streaming, and stays open after the reply lands until a
   click outside. Every aside request appends the Aside prompt
   (`appConfig.asidePrompt`, Settings → Chats) after the preset + chat
-  system prompts.
+  system prompts. Asides send without tools (web search off).
 - Built-in prompts (Aside, auto-title): unset follows the built-in default,
   so an app update that changes it applies to everyone who never edited
   it. Only a customized prompt is stored (typing the default text back
