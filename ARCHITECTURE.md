@@ -105,6 +105,10 @@ Key ideas:
   `$$x$$` inside a line stays inline, and an inline `$$` span may cross
   lines. `\(` is CommonMark escaped `(`. `|` inside code is inert
   for GFM tables. `<br>` in tables becomes a break, then KaTeX.
+  Emphasis and `~~` use CJK-friendly flanking, and a `**` / `~~` run
+  opens before any non-whitespace and closes after any non-whitespace, so
+  runs between a word and punctuation pair (`end~~. Where~~.`,
+  `**Note:**text`); single `*` and `_` follow CommonMark.
 - Auto-title after a send only when the title is still "New chat" or the
   first-message placeholder, so a wiped chat keeps its name.
 - Trash: deleting a chat sets `deletedAt`; `listSessions()` hides those, the

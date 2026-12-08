@@ -1,15 +1,17 @@
 /**
- * Math as a micromark construct. Run: npx tsx src/lib/markdown.test.ts
+ * Chat markdown, same pipeline as Markdown.tsx. Run: npx tsx src/lib/markdown.test.ts
  */
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import {
+  GFM_STRIKE,
+  protectCodePipes,
+  remarkEmphasis,
   remarkHtmlBr,
   remarkMathChat,
   remarkRestorePipes,
-  wrapPunctStrong,
 } from './markdown';
 
 let failed = 0;
@@ -33,10 +35,11 @@ function parse(md: string): N {
   const processor = unified()
     .use(remarkParse)
     .use(remarkMathChat)
-    .use(remarkGfm)
+    .use(remarkGfm, GFM_STRIKE)
+    .use(remarkEmphasis)
     .use(remarkBreaks);
   const tree = processor.runSync(
-    processor.parse(wrapPunctStrong(md)),
+    processor.parse(protectCodePipes(md)),
   ) as N;
   (remarkRestorePipes() as (t: N) => void)(tree);
   (remarkHtmlBr() as (t: N) => void)(tree);
@@ -65,7 +68,19 @@ function visible(md: string): string {
     else if (n.type === 'inlineMath') out.push(`$${n.value}$`);
     else if (n.type === 'math') out.push(`$$${(n.value ?? '').trim()}$$`);
   }
-  return out.join('').replace(/\u200b/g, '');
+  return out.join('');
+}
+
+/** Inline HTML-ish view of strong / emphasis / delete spans. */
+function spans(md: string): string {
+  const tag: Record<string, string> = { strong: 'b', emphasis: 'i', delete: 'del' };
+  const show = (n: N): string => {
+    if (n.type === 'text') return n.value ?? '';
+    const inner = (n.children ?? []).map(show).join('');
+    const t = tag[n.type];
+    return t ? `<${t}>${inner}</${t}>` : inner;
+  };
+  return show(parse(md));
 }
 
 const currencyEscaped = `* **Single amounts:** The subscription fee is \\$12 per month.
@@ -247,6 +262,24 @@ eq(
   ),
   true,
 );
+
+eq('~~ between word and punctuation', spans('end~~. Where~~.'), 'end<del>. Where</del>.');
+eq('~~ after space', spans('a ~~. Where~~. b'), 'a <del>. Where</del>. b');
+eq('~~ around quotes, intraword', spans('x~~"q"~~y'), 'x<del>"q"</del>y');
+eq('~~ around parens', spans('word~~(a)~~word'), 'word<del>(a)</del>word');
+eq('~~ CJK punctuation', spans('中文~~。删除~~。'), '中文<del>。删除</del>。');
+eq('single ~ stays literal', spans('~a~ and ~b~'), '~a~ and ~b~');
+eq('~~ with spaces inside stays literal', spans('a ~~ b ~~ c'), 'a ~~ b ~~ c');
+eq('** between word and punctuation', spans('end**. Where**.'), 'end<b>. Where</b>.');
+eq('** after colon then word', spans('**Note:**text and **more**'), '<b>Note:</b>text and <b>more</b>');
+eq('** around quotes', spans('word**"x"**word'), 'word<b>"x"</b>word');
+eq('** with inner _', spans('**_Logos_**'), '<b><i>Logos</i></b>');
+eq('** in table cells stay per cell', spans('| a | b |\n| - | - |\n| **x.** | **y** |'), 'ab<b>x.</b><b>y</b>');
+eq('escaped \\** stays literal', spans('a\\**. b**.'), 'a**. b**.');
+eq('** in inline code stays literal', spans('`a**. b**.`'), '');
+eq('single * keeps CommonMark rule', spans('5*(3+4)*2'), '5*(3+4)*2');
+eq('__ keeps CommonMark rule', spans('a__"b"__c'), 'a__"b"__c');
+eq('emphasis inside strike', spans('x~~*a*.~~y'), 'x<del><i>a</i>.</del>y');
 
 if (failed) {
   console.error(`${failed} failed`);

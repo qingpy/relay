@@ -14,7 +14,13 @@
 import { mathFromMarkdown, mathToMarkdown } from 'mdast-util-math';
 import { blankLine } from 'micromark-core-commonmark';
 import { factorySpace } from 'micromark-factory-space';
-import { markdownLineEnding } from 'micromark-util-character';
+import { cjkFriendlyExtension } from 'micromark-extension-cjk-friendly';
+import { gfmStrikethroughCjkFriendly } from 'micromark-extension-cjk-friendly-gfm-strikethrough';
+import {
+  markdownLineEnding,
+  markdownLineEndingOrSpace,
+  unicodeWhitespace,
+} from 'micromark-util-character';
 
 interface Node {
   type: string;
@@ -106,46 +112,29 @@ function inlineCodeEnd(md: string, i: number): number {
   return -1;
 }
 
-/** Run `fn` on markdown outside fenced / inline code (and unclosed fence tails). */
-function mapNonCode(md: string, fn: (s: string) => string): string {
+/** Make `|` inside fenced / inline code (and unclosed fence tails) inert,
+ *  so GFM tables do not split cells there; `remarkRestorePipes` puts it back. */
+export function protectCodePipes(md: string): string {
   let out = '';
-  let prose = '';
   let i = 0;
   let lineStart = true;
-  const flush = () => {
-    if (prose) {
-      out += fn(prose);
-      prose = '';
-    }
-  };
   while (i < md.length) {
-    if (lineStart) {
-      const open = fenceOpen(md, i);
-      if (open) {
-        flush();
-        const end = fenceClose(md, open);
-        out += copyCode(md.slice(i, end));
-        i = end;
-        lineStart = true;
-        continue;
-      }
+    const open: ReturnType<typeof fenceOpen> = lineStart ? fenceOpen(md, i) : null;
+    const end = open
+      ? fenceClose(md, open)
+      : md[i] === '`'
+        ? inlineCodeEnd(md, i)
+        : -1;
+    if (end !== -1) {
+      out += copyCode(md.slice(i, end));
+      lineStart = !!open;
+      i = end;
+      continue;
     }
-    if (md[i] === '`') {
-      const end = inlineCodeEnd(md, i);
-      if (end !== -1) {
-        flush();
-        out += copyCode(md.slice(i, end));
-        i = end;
-        lineStart = false;
-        continue;
-      }
-    }
-    const c = md[i];
-    prose += c;
-    lineStart = c === '\n';
+    out += md[i];
+    lineStart = md[i] === '\n';
     i++;
   }
-  flush();
   return out;
 }
 
@@ -606,28 +595,51 @@ export const remarkHtmlBr = () => (tree: { children?: Node[] }) => {
   if (tree.children) tree.children = brWalk(tree.children);
 };
 
-/** CommonMark will not open/close `**` when an inner edge is punctuation
- *  (`word**—text.**`, `complete**.**`, `**[**`). Insert ZWSP so they parse as
- *  strong. Skip fences, inline code, and `|` so adjacent table cells
- *  (`**a** | **b**`) are not treated as one span.
- *  Inner `_` / `*` are emphasis markers (`**_Logos_**`), not punctuation. */
-const STRONG = /\*\*([^*|\n]+)\*\*/gu;
-const WORD_CHAR = /[\p{L}\p{N}]/u;
-const ZW = '\u200b';
+/** `~` is strikethrough only as `~~`; `~text~` stays literal. */
+export const GFM_STRIKE = { singleTilde: false } as const;
 
-function punctEdge(inner: string): boolean {
-  const a = inner.charAt(0);
-  const b = inner.charAt(inner.length - 1);
-  return (
-    (!!a && a !== '*' && a !== '_' && !WORD_CHAR.test(a)) ||
-    (!!b && b !== '*' && b !== '_' && !WORD_CHAR.test(b))
-  );
+type Construct = {
+  tokenize: (this: any, effects: any, ok: any, nok: any) => unknown;
+};
+
+const blank = (code: number | null) =>
+  code === null || markdownLineEndingOrSpace(code) || unicodeWhitespace(code);
+
+/** CommonMark flanking will not open a run that sits between a word and
+ *  punctuation, nor close one between punctuation and a word
+ *  (`end~~. Where~~.`, `word**"x"**`, `**Note:**text`). A `**` or `~~` run
+ *  here opens when the next character is not whitespace and closes when the
+ *  previous one is not. Single `*` and every `_` keep the CommonMark rule,
+ *  so `5*(3+4)*2` and `__init__` stay literal. */
+function relaxDoubleRun(construct: Construct): Construct {
+  return {
+    ...construct,
+    tokenize(effects, ok, nok) {
+      const before = this.previous;
+      let run: any;
+      const fx = { ...effects, exit: (type: string) => (run = effects.exit(type)) };
+      const done = (code: number | null) => {
+        if (run.end.offset - run.start.offset === 2) {
+          if (!blank(code)) run._open = true;
+          if (!blank(before)) run._close = true;
+        }
+        return ok(code);
+      };
+      return construct.tokenize.call(this, fx, done, nok);
+    },
+  };
 }
 
-export function wrapPunctStrong(md: string): string {
-  const apply = (s: string) =>
-    s.replace(STRONG, (full, inner: string) =>
-      inner.trim() && punctEdge(inner) ? `**${ZW}${inner}${ZW}**` : full,
-    );
-  return mapNonCode(md, apply);
+/** Emphasis and strikethrough: CJK-friendly flanking (这是**“x”**的) plus
+ *  `relaxDoubleRun`. Registered here so the production bundle cannot
+ *  tree-shake the micromark extensions (the remark wrappers have
+ *  `sideEffects: false`); register after GFM so these constructs win. */
+export function remarkEmphasis(this: { data: () => { micromarkExtensions?: unknown[] } }) {
+  const data = this.data();
+  const cjk = cjkFriendlyExtension();
+  const strike = gfmStrikethroughCjkFriendly(GFM_STRIKE);
+  const text = (ext: unknown) => (ext as { text: Record<number, Construct> }).text;
+  text(cjk)[42] = relaxDoubleRun(text(cjk)[42]);
+  text(strike)[126] = relaxDoubleRun(text(strike)[126]);
+  (data.micromarkExtensions ||= []).push(cjk, strike);
 }
